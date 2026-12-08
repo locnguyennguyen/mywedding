@@ -88,12 +88,10 @@ const presentationStops = [
     "#event",
     "#story",
     "#gallery",
-    ".film",
     ".closing"
 ].map((selector) => document.querySelector(selector)).filter(Boolean);
 const presentationHome = document.querySelector("#home");
 const presentationGallery = document.querySelector("#gallery");
-const presentationFilm = document.querySelector(".film");
 const presentationDelay = 39999;
 const gallerySlideDelay = 9999;
 const galleryOpenDelay = 3999;
@@ -106,7 +104,7 @@ function schedulePresentationScroll(delay = presentationDelay) {
     clearTimeout(presentationTimer);
 
     presentationTimer = setTimeout(() => {
-        if (lightbox.open || videoModal.open) {
+        if (lightbox.open) {
             schedulePresentationScroll();
             return;
         }
@@ -125,8 +123,6 @@ function schedulePresentationScroll(delay = presentationDelay) {
 
         if (nextSection === presentationGallery) {
             galleryPresentationTimer = setTimeout(startGalleryPresentation, galleryOpenDelay);
-        } else if (nextSection === presentationFilm) {
-            setTimeout(() => openWeddingFilm({ presentation: true }), galleryOpenDelay);
         } else {
             schedulePresentationScroll();
         }
@@ -187,6 +183,104 @@ const lightbox = document.querySelector("#lightbox");
 const lightboxImage = document.querySelector("#lightboxImage");
 const lightboxCounter = document.querySelector("#lightboxCounter");
 const galleryItems = [...document.querySelectorAll(".gallery-item")];
+const galleryGrid = document.querySelector(".gallery-grid");
+
+// Xếp album dạng cột: chia ảnh vào các cột sao cho tổng chiều cao các cột gần bằng nhau nhất,
+// sau đó co/giãn nhẹ chiều cao từng ảnh trong cột để đáy tất cả các cột thẳng hàng.
+function galleryRatio(item) {
+    const img = item.querySelector("img");
+    return img.naturalWidth && img.naturalHeight ? img.naturalWidth / img.naturalHeight : 0.7;
+}
+
+function assignGalleryColumns(heights, columns) {
+    const count = heights.length;
+    // Ít ảnh: thử hết mọi cách chia để chọn cách cân nhất. Nhiều ảnh: xếp ảnh cao trước vào cột thấp nhất.
+    if (Math.pow(columns, count) <= 200000) {
+        let best = null;
+        let bestSpread = Infinity;
+        const current = new Array(count).fill(0);
+        const totals = new Array(columns).fill(0);
+        const counts = new Array(columns).fill(0);
+        const visit = (index) => {
+            if (index === count) {
+                if (counts.some((n) => n === 0)) return;
+                const spread = Math.max(...totals) - Math.min(...totals);
+                if (spread < bestSpread) {
+                    bestSpread = spread;
+                    best = current.slice();
+                }
+                return;
+            }
+            for (let col = 0; col < columns; col++) {
+                current[index] = col;
+                totals[col] += heights[index];
+                counts[col]++;
+                visit(index + 1);
+                totals[col] -= heights[index];
+                counts[col]--;
+                if (index === 0) break; // cột đầu tiên luôn chứa ảnh 01, tránh thử lại các cách đối xứng
+            }
+        };
+        visit(0);
+        if (best) return best;
+    }
+
+    const totals = new Array(columns).fill(0);
+    const result = new Array(count);
+    heights
+        .map((height, index) => ({ height, index }))
+        .sort((a, b) => b.height - a.height)
+        .forEach(({ height, index }) => {
+            const col = totals.indexOf(Math.min(...totals));
+            result[index] = col;
+            totals[col] += height;
+        });
+    return result;
+}
+
+function layoutGallery() {
+    const width = galleryGrid.clientWidth;
+    if (!width || !galleryItems.length) return;
+
+    const styles = getComputedStyle(galleryGrid);
+    const gap = parseFloat(styles.getPropertyValue("--gallery-gap")) || 0;
+    const columns = Math.min(galleryItems.length, parseInt(styles.getPropertyValue("--gallery-columns"), 10) || 3);
+    const columnWidth = (width - gap * (columns - 1)) / columns;
+    const heights = galleryItems.map((item) => columnWidth / galleryRatio(item));
+    const assignment = assignGalleryColumns(heights, columns);
+
+    const columnItems = Array.from({ length: columns }, () => []);
+    assignment.forEach((col, index) => columnItems[col].push(index));
+
+    const imageHeights = columnItems.map((indexes) => indexes.reduce((sum, i) => sum + heights[i], 0));
+    const columnHeights = columnItems.map((indexes, col) => imageHeights[col] + gap * (indexes.length - 1));
+    const target = columnHeights.reduce((sum, h) => sum + h, 0) / columns;
+
+    columnItems.forEach((indexes, col) => {
+        const scale = (target - gap * (indexes.length - 1)) / imageHeights[col];
+        let top = 0;
+        indexes.forEach((i) => {
+            const height = heights[i] * scale;
+            const item = galleryItems[i];
+            item.style.left = `${col * (columnWidth + gap)}px`;
+            item.style.top = `${top}px`;
+            item.style.width = `${columnWidth}px`;
+            item.style.height = `${height}px`;
+            top += height + gap;
+        });
+    });
+
+    galleryGrid.style.height = `${target}px`;
+}
+if (galleryGrid) {
+    galleryItems.forEach((item) => {
+        const img = item.querySelector("img");
+        img.loading = "eager";
+        if (!img.complete) img.addEventListener("load", layoutGallery);
+    });
+    new ResizeObserver(layoutGallery).observe(galleryGrid);
+    layoutGallery();
+}
 let currentImageIndex = 0;
 let touchStartX = 0;
 
@@ -199,7 +293,7 @@ function showGalleryImage(index) {
 }
 
 function startGalleryPresentation() {
-    if (!galleryItems.length || videoModal.open) {
+    if (!galleryItems.length) {
         schedulePresentationScroll();
         return;
     }
@@ -263,132 +357,7 @@ lightbox.addEventListener("touchend", (event) => {
     showGalleryImage(currentImageIndex + (distance < 0 ? 1 : -1));
 }, { passive: true });
 
-const videoModal = document.querySelector("#videoModal");
 
-// ===== CẤU HÌNH VIDEO CƯỚI =====
-// Cách 1 (video trong máy): chép file vào assets/video/ rồi ghi đường dẫn vào WEDDING_FILM_LOCAL,
-//   ví dụ: "assets/video/wedding-film.mp4". Khi có giá trị này, YouTube sẽ bị bỏ qua.
-// Cách 2 (YouTube): để WEDDING_FILM_LOCAL = "" và điền ID video YouTube vào weddingFilmVideoId
-//   (ID là phần sau "v=" trong link, ví dụ https://www.youtube.com/watch?v=gy6PGDM5UxU).
-const WEDDING_FILM_LOCAL = "";
-const weddingFilmVideoId = "gy6PGDM5UxU";
-let localFilmVideo;
-
-function ensureLocalFilm() {
-    if (localFilmVideo) return localFilmVideo;
-    localFilmVideo = document.createElement("video");
-    localFilmVideo.src = WEDDING_FILM_LOCAL;
-    localFilmVideo.controls = true;
-    localFilmVideo.playsInline = true;
-    localFilmVideo.className = "video-player";
-    localFilmVideo.addEventListener("ended", () => closeWeddingFilm());
-    document.querySelector("#weddingFilm").replaceWith(localFilmVideo);
-    return localFilmVideo;
-}
-
-let youtubePlayer;
-let youtubePlayerReady = false;
-let youtubeApiLoading = false;
-let pendingFilmPlayback = false;
-let isPresentationFilm = false;
-let resumeMusicAfterFilm = false;
-let suppressVideoCloseHandler = false;
-
-function ensureYouTubePlayer() {
-    if (youtubePlayer) return;
-
-    window.onYouTubeIframeAPIReady = () => {
-        youtubePlayer = new YT.Player("weddingFilm", {
-            host: "https://www.youtube-nocookie.com",
-            videoId: weddingFilmVideoId,
-            playerVars: {
-                rel: 0,
-                playsinline: 1,
-                modestbranding: 1,
-                origin: window.location.origin
-            },
-            events: {
-                onReady: () => {
-                    youtubePlayerReady = true;
-                    youtubePlayer.getIframe().setAttribute("allow", "autoplay; encrypted-media; picture-in-picture; fullscreen");
-                    youtubePlayer.getIframe().setAttribute("title", "Video cưới của Lộc và Hiền");
-                    if (pendingFilmPlayback) playWeddingFilmVideo();
-                },
-                onStateChange: (event) => {
-                    if (event.data === YT.PlayerState.ENDED) closeWeddingFilm();
-                }
-            }
-        });
-    };
-
-    if (window.YT && window.YT.Player) {
-        window.onYouTubeIframeAPIReady();
-        return;
-    }
-
-    if (!youtubeApiLoading) {
-        youtubeApiLoading = true;
-        const script = document.createElement("script");
-        script.src = "https://www.youtube.com/iframe_api";
-        document.head.appendChild(script);
-    }
-}
-
-function playWeddingFilmVideo() {
-    if (WEDDING_FILM_LOCAL) {
-        const video = ensureLocalFilm();
-        video.currentTime = 0;
-        video.play().catch(() => {});
-        return;
-    }
-
-    pendingFilmPlayback = true;
-    ensureYouTubePlayer();
-    if (!youtubePlayerReady) return;
-
-    pendingFilmPlayback = false;
-    youtubePlayer.loadVideoById(weddingFilmVideoId);
-    youtubePlayer.playVideo();
-}
-
-function openWeddingFilm(options = {}) {
-    isPresentationFilm = Boolean(options.presentation);
-    resumeMusicAfterFilm = !audio.paused;
-    audio.pause();
-    setMusicState(false);
-    if (!videoModal.open) videoModal.showModal();
-    playWeddingFilmVideo();
-}
-
-function finishWeddingFilm() {
-    pendingFilmPlayback = false;
-    if (localFilmVideo) localFilmVideo.pause();
-    if (youtubePlayerReady) youtubePlayer.stopVideo();
-
-    const shouldContinuePresentation = isPresentationFilm;
-    const shouldResumeMusic = resumeMusicAfterFilm;
-    isPresentationFilm = false;
-    resumeMusicAfterFilm = false;
-
-    if (shouldResumeMusic) playWeddingMusic();
-    if (shouldContinuePresentation) schedulePresentationScroll(galleryOpenDelay);
-}
-
-function closeWeddingFilm() {
-    suppressVideoCloseHandler = true;
-    if (videoModal.open) videoModal.close();
-    suppressVideoCloseHandler = false;
-    finishWeddingFilm();
-}
-
-document.querySelector("#playFilm").addEventListener("click", () => openWeddingFilm());
-document.querySelector("#closeVideo").addEventListener("click", closeWeddingFilm);
-videoModal.addEventListener("click", (event) => {
-    if (event.target === videoModal) closeWeddingFilm();
-});
-videoModal.addEventListener("close", () => {
-    if (!suppressVideoCloseHandler) finishWeddingFilm();
-});
 
 musicToggle.addEventListener("click", () => {
     if (audio.paused) {

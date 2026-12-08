@@ -799,17 +799,17 @@ h2 {
     font-size: 11px;
 }
 
+/* Album xếp dạng cột (3 cột máy tính, 2 cột điện thoại). js/layoutGallery chia ảnh vào cột
+   sao cho các cột cao gần bằng nhau, rồi chỉnh nhẹ chiều cao ảnh để đáy các cột thẳng hàng. */
 .gallery-grid {
-    column-count: 3;
-    column-gap: 18px;
+    --gallery-gap: 18px;
+    --gallery-columns: 3;
+    position: relative;
 }
 
 .gallery-item {
-    position: relative;
+    position: absolute;
     display: block;
-    width: 100%;
-    margin: 0 0 18px;
-    break-inside: avoid;
     min-width: 0;
     padding: 0;
     border: 0;
@@ -820,7 +820,7 @@ h2 {
 
 .gallery-item img {
     width: 100%;
-    height: auto;
+    height: 100%;
     display: block;
     object-fit: cover;
     transition: filter .5s ease, transform .7s cubic-bezier(.22, 1, .36, 1);
@@ -1351,12 +1351,8 @@ dialog::backdrop {
     }
 
     .gallery-grid {
-        column-count: 2;
-        column-gap: 12px;
-    }
-
-    .gallery-item {
-        margin-bottom: 12px;
+        --gallery-gap: 12px;
+        --gallery-columns: 2;
     }
 
     .gallery-item span {
@@ -1563,11 +1559,7 @@ dialog::backdrop {
     }
 
     .gallery-grid {
-        column-gap: 8px;
-    }
-
-    .gallery-item {
-        margin-bottom: 8px;
+        --gallery-gap: 8px;
     }
 
     .gallery-item span {
